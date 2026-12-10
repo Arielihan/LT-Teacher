@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <?!= include('Render'); ?>
+</head>
+<body>
+  <div class="wrap">
+    <h1>📘 我的成績查詢</h1>
+    <div id="teacherBar" class="card" style="display:none">
+      <h2>老師預覽模式</h2>
+      <div style="display:flex; gap:8px; flex-wrap:wrap">
+        <input id="sid" type="text" placeholder="輸入學號，例如 LJ15125" style="flex:1; min-width:180px">
+        <button class="primary" onclick="preview()">預覽學生畫面</button>
+        <a href="<?= appUrl ?>?page=teacher" target="_top"><button class="ghost" type="button">成績總覽 →</button></a>
+      </div>
+    </div>
+    <div id="out"><div class="spinner">讀取成績中，請稍候…</div></div>
+  </div>
+
+<script>
+  var out = document.getElementById('out');
+
+  function showError(msg) {
+    out.innerHTML = '<div class="alert">' + gqEsc(msg) + '</div>';
+  }
+
+  function show(res, banner) {
+    if (res.error) return showError(res.error);
+    out.innerHTML = gqRender(res.result, {
+      notice: res.notice, updated: res.updated,
+      banner: banner || (res.paused ? '⏸ 目前學生查詢已暫停（只有老師看得到）' : '')
+    });
+  }
+
+  function preview() {
+    var id = document.getElementById('sid').value;
+    out.innerHTML = '<div class="spinner">讀取中…</div>';
+    google.script.run
+      .withSuccessHandler(function (res) { show(res, '👀 老師預覽：這是學生 ' + gqEsc(id.toUpperCase()) + ' 會看到的畫面'); })
+      .withFailureHandler(function (e) { showError(e.message || String(e)); })
+      .teacherLookup(id);
+  }
+  document.getElementById('sid').addEventListener('keydown', function (e) { if (e.key === 'Enter') preview(); });
+
+  google.script.run
+    .withSuccessHandler(function (res) {
+      if (res.teacher) {
+        document.getElementById('teacherBar').style.display = '';
+        out.innerHTML = '<div class="muted" style="text-align:center">你是老師帳號（' + gqEsc(res.email) + '）。輸入學號即可預覽學生畫面。</div>';
+        return;
+      }
+      show(res);
+    })
+    .withFailureHandler(function (e) { showError('讀取失敗：' + (e.message || e) + '。請重新整理頁面，或稍後再試。'); })
+    .getMyGrades();
+</script>
+</body>
+</html>

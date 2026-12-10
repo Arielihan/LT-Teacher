@@ -1,0 +1,147 @@
+<style>
+  :root {
+    --bg: #f6f7fb; --card: #fff; --ink: #1f2430; --muted: #6b7280; --line: #e5e7eb;
+    --brand: #2f6fde; --ok: #15803d; --warn: #b91c1c; --warn-bg: #fdecec; --note-bg: #fff7e0;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 16px; }
+  .card { background: var(--card); border-radius: 14px; padding: 16px 18px; margin-bottom: 14px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  h1 { font-size: 20px; margin: 6px 0 14px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .who { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+  .who .name { font-size: 20px; font-weight: 700; }
+  .final { text-align: center; }
+  .final .score { font-size: 56px; font-weight: 800; color: var(--brand); line-height: 1.1; }
+  .final .label { color: var(--muted); }
+  .alert { background: var(--warn-bg); color: var(--warn); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; font-weight: 600; }
+  .note { background: var(--note-bg); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
+  table.items { width: 100%; border-collapse: collapse; }
+  table.items td { padding: 9px 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  table.items tr:last-child td { border-bottom: none; }
+  td.num { text-align: right; font-weight: 700; white-space: nowrap; width: 64px; }
+  tr.zero td { background: var(--warn-bg); }
+  tr.zero td:first-child { border-radius: 8px 0 0 8px; }
+  tr.zero td:last-child { border-radius: 0 8px 8px 0; }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+  .tag.zero { color: var(--warn); font-weight: 700; }
+  .tag.blank, .tag.na { color: var(--muted); background: #f1f2f4; }
+  .tag.ok { color: var(--ok); }
+  .calc { line-height: 1.9; font-size: 15px; }
+  .calc .step { display: flex; gap: 8px; }
+  .calc .n { flex: 0 0 22px; height: 22px; border-radius: 50%; background: var(--brand); color: #fff;
+    font-size: 12px; display: inline-flex; align-items: center; justify-content: center; margin-top: 4px; }
+  .calc b { color: var(--brand); }
+  .formula { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; color: var(--muted); word-break: break-all; }
+  .spinner { text-align: center; padding: 40px 0; color: var(--muted); }
+  input, select, button { font: inherit; }
+  button.primary { background: var(--brand); color: #fff; border: none; border-radius: 10px; padding: 8px 16px; cursor: pointer; }
+  button.ghost { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; }
+  input[type=text], select { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: #fff; }
+</style>
+
+<script>
+  function gqEsc(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function gqFmt(x, d) {
+    if (x === null || x === undefined) return '—';
+    var p = Math.pow(10, d === undefined ? 2 : d);
+    var v = Math.round((x + 1e-9) * p) / p;
+    return String(v);
+  }
+  function gqPct(x) { return gqFmt(x * 100, 2) + '%'; }
+
+  function gqItemRows(list) {
+    return list.map(function (it) {
+      var tag, cls = '';
+      if (it.status === 'zero') { tag = '<span class="tag zero">⚠️ 尚未有成績，請盡快補交</span>'; cls = 'zero'; }
+      else if (it.status === 'blank') tag = '<span class="tag blank">尚未登記（不列入平均）</span>';
+      else if (it.status === 'na') tag = '<span class="tag na">未參加（不列入平均）</span>';
+      else tag = '<span class="tag ok">✓</span>';
+      return '<tr class="' + cls + '"><td>' + gqEsc(it.name) + '</td><td>' + tag + '</td><td class="num">' +
+        (it.value === null ? '—' : gqFmt(it.value)) + '</td></tr>';
+    }).join('');
+  }
+
+  function gqAvgText(vals) {
+    if (!vals.length) return '';
+    if (vals.length === 1) return gqFmt(vals[0]);
+    return '(' + vals.map(function (v) { return gqFmt(v); }).join(' + ') + ') ÷ ' + vals.length;
+  }
+
+  /** 把 gqCompute 的結果畫成學生畫面 */
+  function gqRender(r, opts) {
+    opts = opts || {};
+    var c = r.cfg, s = r.student, h = '';
+
+    if (opts.banner) h += '<div class="note">' + opts.banner + '</div>';
+    if (opts.notice) h += '<div class="note">📢 ' + gqEsc(opts.notice) + '</div>';
+
+    h += '<div class="card who"><div><div class="name">' + gqEsc(s.name) + ' <span class="muted">' + gqEsc(s.eng) + '</span></div>' +
+      '<div class="muted">學號 ' + gqEsc(s.id) + '｜' + gqEsc(s.cls) + ' 班 ' + gqEsc(s.seat) + ' 號｜' + gqEsc(r.sheet) + '</div></div>' +
+      '<div class="muted">' + gqEsc(c.gradeName) + '</div></div>';
+
+    h += '<div class="card final"><div class="label">目前學期成績</div><div class="score">' +
+      (r.final === null ? '—' : gqFmt(r.final, c.decimals)) + '</div>' +
+      '<div class="muted">' + (r.capped ? '已超過 ' + c.cap + ' 分，以 ' + c.cap + ' 分登記｜' : '') +
+      '成績會隨老師登記即時更新</div></div>';
+
+    if (r.missing.length) {
+      h += '<div class="alert">⚠️ 你有 ' + r.missing.length + ' 項作業還沒有成績，請盡快補交：<br>' +
+        r.missing.map(gqEsc).join('、') + '</div>';
+    }
+
+    h += '<div class="card"><h2>平時成績（占 ' + gqPct(c.wRegular) + '）</h2>';
+    h += r.regular.length ? '<table class="items">' + gqItemRows(r.regular) + '</table>' : '<div class="muted">目前沒有成績項目。</div>';
+    h += '</div>';
+
+    h += '<div class="card"><h2>其他成績（占 ' + gqPct(c.wOther) + '）</h2>';
+    h += r.other.length ? '<table class="items">' + gqItemRows(r.other) + '</table>'
+      : '<div class="muted">尚未登記，目前先只用平時成績計算。</div>';
+    h += '</div>';
+
+    h += '<div class="card"><h2>加分（另外加上）</h2>';
+    if (r.bonuses.length) {
+      h += '<table class="items">' + r.bonuses.map(function (b) {
+        return '<tr><td>' + gqEsc(b.name) + '</td><td></td><td class="num">+' + gqFmt(b.value) + '</td></tr>';
+      }).join('') + '<tr><td><b>加分合計</b></td><td></td><td class="num">+' + gqFmt(r.bonusTotal) + '</td></tr></table>';
+    } else {
+      h += '<div class="muted">目前沒有加分。</div>';
+    }
+    h += '</div>';
+
+    // 計算方式
+    var steps = [];
+    if (r.mode === 'none') {
+      steps.push('目前還沒有任何成績，所以無法計算。');
+    } else {
+      if (r.regAvg !== null) steps.push('平時成績平均 = ' + gqAvgText(r.regVals) + ' = <b>' + gqFmt(r.regAvg) + '</b>');
+      if (r.othAvg !== null) steps.push('其他成績平均 = ' + gqAvgText(r.othVals) + ' = <b>' + gqFmt(r.othAvg) + '</b>');
+      if (r.mode === 'both') {
+        steps.push('加權平均 = ' + gqFmt(r.regAvg) + ' × ' + gqPct(c.wRegular) + ' + ' + gqFmt(r.othAvg) + ' × ' + gqPct(c.wOther) +
+          ' = <b>' + gqFmt(r.weighted) + '</b>');
+      } else if (r.mode === 'regular') {
+        steps.push('其他成績（' + gqPct(c.wOther) + '）還沒有登記，目前以平時成績平均 <b>' + gqFmt(r.weighted) + '</b> 計算');
+      } else {
+        steps.push('平時成績還沒有登記，目前以其他成績平均 <b>' + gqFmt(r.weighted) + '</b> 計算');
+      }
+      steps.push(gqFmt(r.weighted) + ' × ' + c.gradeName + '縮放比例 ' + gqPct(c.scale) + ' = <b>' + gqFmt(r.scaled) + '</b>');
+      steps.push(gqFmt(r.scaled) + ' + 加分 ' + gqFmt(r.bonusTotal) + ' = <b>' + gqFmt(r.beforeCap) + '</b>');
+      steps.push(r.capped ? '超過上限 ' + c.cap + ' 分 → 最終成績 <b>' + gqFmt(r.final, c.decimals) + '</b>'
+        : '最終成績 <b>' + gqFmt(r.final, c.decimals) + '</b>（最高 ' + c.cap + ' 分）');
+    }
+    h += '<div class="card calc"><h2>計算方式</h2>' + steps.map(function (t, i) {
+      return '<div class="step"><span class="n">' + (i + 1) + '</span><span>' + t + '</span></div>';
+    }).join('') +
+      '<div class="formula" style="margin-top:10px">最終成績 = min(' + c.cap + ', (平時平均 × ' + gqPct(c.wRegular) + ' + 其他平均 × ' +
+      gqPct(c.wOther) + ') × ' + gqPct(c.scale) + ' + 加分)<br>※ 0 分會列入平均；空白（尚未登記）不列入平均；單項超過 100 分照算。</div></div>';
+
+    if (opts.updated) h += '<div class="muted" style="text-align:center">查詢時間：' + gqEsc(opts.updated) + '</div>';
+    return h;
+  }
+</script>
