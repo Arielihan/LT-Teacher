@@ -7,17 +7,22 @@
  *  - G 欄以後每一欄：
  *      標題是 Email → 略過
  *      列在「不計算的欄位」→ 略過
- *      列在「當成績計算的欄位」→ 成績（空白不列入平均）
+ *      列在「當成績計算的欄位」→ 成績（空白不列入計算）
  *      標題空白 / 是日期（例如 9/2）/ 含「加分」→ 加分
- *      列在「其他成績項目」→ 其他成績（例如期末 25%）
- *      其他 → 平時成績
- *  - 成績：空白不列入平均；0 列入平均並提醒補交；超過 100 照算。
+ *      其他 → 成績
+ *  - 每個成績項目占總成績的比例，在「配分設定」的「各項目比例」表設定：
+ *      該分頁欄有填 → 用該分頁的比例
+ *      沒填 → 用「預設比例」欄
+ *      都沒填 → 平分剩下的比例（100% 減掉已設定的）
+ *  - 成績：空白不列入計算（比例會依有成績的項目重新換算）；0 列入並提醒補交；超過 100 照算。
  *  - 最終成績 = min(上限, 加權平均 × 縮放比例 + 加分合計)
  */
 
 var GQ_ID_RE = /^LJ\d+$/i;
 var GQ_DATE_RE = /^(\d{4}[\/\-.])?\d{1,2}[\/\-.]\d{1,2}$/;
 var GQ_FIRST_DATA_COL = 6; // G 欄
+var GQ_WEIGHT_HEADER = '項目名稱';
+var GQ_DEFAULT_COL = ['預設', '預設比例'];
 
 function gqTrim_(v) {
   if (v === null || v === undefined) return '';
@@ -29,11 +34,13 @@ function gqList_(v) {
     .filter(function (s) { return s !== ''; });
 }
 
+/** 比例：0.2、20、"20%" 都當 20%；空白或不是數字回傳 def */
 function gqPercent_(v, def) {
-  if (v === '' || v === null || v === undefined) return def;
+  if (v === '' || v === null || v === undefined || v === true || v === false) return def;
   if (typeof v === 'number') return v > 1 ? v / 100 : v;
   var s = gqTrim_(v);
   if (s === '') return def;
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)\s*[%％]?$/.test(s)) return def;
   var hasPct = s.indexOf('%') >= 0 || s.indexOf('％') >= 0;
   var n = parseFloat(s.replace(/[%％\s]/g, ''));
   if (isNaN(n)) return def;
@@ -55,13 +62,45 @@ function gqBool_(v, def) {
   return def;
 }
 
-/** 讀「配分設定」分頁（A 欄=設定項目、B 欄=值） */
+/**
+ * 讀「配分設定」分頁。
+ *  上半部：A 欄=設定項目、B 欄=值
+ *  下半部：A 欄為「項目名稱」的那一列是比例表的標題列，
+ *          標題「預設比例」那欄是預設值，其他標題是分頁名稱。
+ */
 function gqParseConfig(values) {
+  values = values || [];
   var map = {};
-  (values || []).forEach(function (row) {
-    var key = gqTrim_(row[0]);
-    if (key) map[key] = row.length > 1 ? row[1] : '';
-  });
+  var weightRow = -1;
+  for (var i = 0; i < values.length; i++) {
+    var key = gqTrim_(values[i][0]);
+    if (key === GQ_WEIGHT_HEADER) { weightRow = i; break; }
+    if (key) map[key] = values[i].length > 1 ? values[i][1] : '';
+  }
+
+  // 各項目比例表
+  var weights = {}; // weights[項目][分頁或 '*'] = 比例
+  if (weightRow >= 0) {
+    var head = values[weightRow];
+    var cols = [];
+    for (var c = 1; c < head.length; c++) {
+      var h = gqTrim_(head[c]);
+      if (!h) continue;
+      cols.push({ c: c, key: GQ_DEFAULT_COL.indexOf(h) >= 0 ? '*' : h });
+    }
+    for (var r = weightRow + 1; r < values.length; r++) {
+      var item = gqTrim_(values[r][0]);
+      if (!item || item === '合計' || item.charAt(0) === '※') continue;
+      cols.forEach(function (col) {
+        var w = gqPercent_(values[r][col.c], null);
+        if (w !== null) {
+          weights[item] = weights[item] || {};
+          weights[item][col.key] = w;
+        }
+      });
+    }
+  }
+
   var aliases = {};
   gqList_(map['顯示名稱對照']).forEach(function (pair) {
     var m = pair.split(/[=＝]/);
@@ -70,9 +109,6 @@ function gqParseConfig(values) {
   return {
     gradeName: gqTrim_(map['年級名稱']),
     open: gqBool_(map['開放查詢'], true),
-    wRegular: gqPercent_(map['平時成績比例'], 0.75),
-    wOther: gqPercent_(map['其他成績比例'], 0.25),
-    otherItems: gqList_(map['其他成績項目']),
     scale: gqPercent_(map['縮放比例'], 1),
     cap: gqNumber_(map['最終成績上限'], 100),
     decimals: Math.max(0, Math.min(4, Math.round(gqNumber_(map['小數位數'], 1)))),
@@ -80,6 +116,7 @@ function gqParseConfig(values) {
     ignoreCols: gqList_(map['不計算的欄位']),
     ignoreSheets: gqList_(map['不讀取的分頁']),
     aliases: aliases,
+    weights: weights,
     teachers: gqList_(map['老師帳號']).map(function (s) { return s.toLowerCase(); }),
     notice: gqTrim_(map['給學生的公告'])
   };
@@ -90,6 +127,18 @@ function gqColLetter_(i) {
   i = i + 1;
   while (i > 0) { var m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); }
   return s;
+}
+
+/** 找某項目在某分頁設定的比例（沒設定回傳 null） */
+function gqLookupWeight_(cfg, sheetName, header, name) {
+  var keys = [header, name];
+  for (var k = 0; k < keys.length; k++) {
+    var w = cfg.weights[keys[k]];
+    if (!w) continue;
+    if (w[sheetName] !== undefined) return w[sheetName];
+    if (w['*'] !== undefined) return w['*'];
+  }
+  return null;
 }
 
 /** 解析一個成績分頁。values 為 getDisplayValues() 的二維陣列 */
@@ -113,25 +162,38 @@ function gqParseSheet(sheetName, values, cfg) {
     if (h && cfg.ignoreCols.indexOf(h) >= 0) continue;
     var hasValue = studentRows.some(function (r) { return gqTrim_(r[c]) !== ''; });
     if (!h && !hasValue) continue;
-    var type;
-    if (h && cfg.scoreOverride.indexOf(h) >= 0) {
-      type = cfg.otherItems.indexOf(h) >= 0 ? 'other' : 'regular';
-    } else if (h === '' || GQ_DATE_RE.test(h) || h.indexOf('加分') >= 0) {
-      type = 'bonus';
-    } else if (cfg.otherItems.indexOf(h) >= 0) {
-      type = 'other';
-    } else {
-      type = 'regular';
-    }
+    var optional = !!h && cfg.scoreOverride.indexOf(h) >= 0;
+    var type = (!optional && (h === '' || GQ_DATE_RE.test(h) || h.indexOf('加分') >= 0)) ? 'bonus' : 'score';
     var name;
     if (type === 'bonus' && h === '') name = '課堂加分';
     else if (type === 'bonus' && GQ_DATE_RE.test(h)) name = h + ' 課堂加分';
     else name = cfg.aliases[h] || h;
-    columns.push({
-      col: gqColLetter_(c), index: c, header: h, name: name, type: type,
-      optional: cfg.scoreOverride.indexOf(h) >= 0
-    });
+    columns.push({ col: gqColLetter_(c), index: c, header: h, name: name, type: type, optional: optional, weight: null, weightSet: false });
   }
+
+  // 比例：有設定的用設定，沒設定的平分剩下的
+  var notes = [];
+  var scoreCols = columns.filter(function (col) { return col.type === 'score'; });
+  var setSum = 0, unset = [];
+  scoreCols.forEach(function (col) {
+    var w = gqLookupWeight_(cfg, sheetName, col.header, col.name);
+    if (w === null) unset.push(col);
+    else { col.weight = w; col.weightSet = true; setSum += w; }
+  });
+  var remain = Math.max(0, 1 - setSum);
+  unset.forEach(function (col) { col.weight = remain / unset.length; });
+  if (scoreCols.length && unset.length && unset.length < scoreCols.length) {
+    notes.push(sheetName + '：' + unset.map(function (c) { return c.name; }).join('、') + ' 沒有設定比例，平分剩下的 ' +
+      gqRound(remain * 100, 2) + '%。');
+  }
+  if (setSum > 1.0001) {
+    notes.push(sheetName + '：設定的比例加起來是 ' + gqRound(setSum * 100, 2) + '%，超過 100%，系統會按比例換算。');
+  } else if (!unset.length && scoreCols.length && Math.abs(setSum - 1) > 0.0001) {
+    notes.push(sheetName + '：設定的比例加起來是 ' + gqRound(setSum * 100, 2) + '%，不是 100%，系統會按比例換算。');
+  }
+  // 換算成加總 100%
+  var total = scoreCols.reduce(function (a, col) { return a + col.weight; }, 0);
+  if (total > 0) scoreCols.forEach(function (col) { col.weight = col.weight / total; });
 
   var students = studentRows.map(function (r) {
     return {
@@ -145,7 +207,7 @@ function gqParseSheet(sheetName, values, cfg) {
     };
   });
 
-  return { sheet: sheetName, headerFound: headerCount > 0, columns: columns, students: students };
+  return { sheet: sheetName, headerFound: headerCount > 0, columns: columns, students: students, notes: notes };
 }
 
 function gqParseValue_(raw) {
@@ -161,14 +223,9 @@ function gqRound(x, d) {
   return Math.round((x + 1e-9) * p) / p;
 }
 
-function gqMean_(arr) {
-  if (!arr.length) return null;
-  return arr.reduce(function (a, b) { return a + b; }, 0) / arr.length;
-}
-
 /** 計算一位學生的成績明細 */
 function gqCompute(parsed, student, cfg) {
-  var regular = [], other = [], bonuses = [], invalid = [];
+  var items = [], bonuses = [], invalid = [];
   parsed.columns.forEach(function (col, i) {
     var raw = student.cells[i];
     var pv = gqParseValue_(raw);
@@ -181,28 +238,14 @@ function gqCompute(parsed, student, cfg) {
     if (pv.value === null) status = col.optional ? 'na' : 'blank';
     else if (pv.value === 0) status = 'zero';
     else status = 'ok';
-    var item = { name: col.name, value: pv.value, status: status };
-    (col.type === 'other' ? other : regular).push(item);
+    items.push({ name: col.name, value: pv.value, status: status, weight: col.weight });
   });
 
-  function counted(list) {
-    return list.filter(function (it) { return it.value !== null; }).map(function (it) { return it.value; });
-  }
-  var regVals = counted(regular), othVals = counted(other);
-  var regAvg = gqMean_(regVals), othAvg = gqMean_(othVals);
-
-  var weighted = null, mode;
-  if (regAvg !== null && othAvg !== null) {
-    var wsum = cfg.wRegular + cfg.wOther;
-    weighted = wsum > 0 ? (regAvg * cfg.wRegular + othAvg * cfg.wOther) / wsum : regAvg;
-    mode = 'both';
-  } else if (regAvg !== null) {
-    weighted = regAvg; mode = 'regular';
-  } else if (othAvg !== null) {
-    weighted = othAvg; mode = 'other';
-  } else {
-    mode = 'none';
-  }
+  var counted = items.filter(function (it) { return it.value !== null && it.weight > 0; });
+  var wsum = counted.reduce(function (a, it) { return a + it.weight; }, 0);
+  var weighted = wsum > 0
+    ? counted.reduce(function (a, it) { return a + it.value * it.weight; }, 0) / wsum
+    : null;
 
   var bonusTotal = bonuses.reduce(function (a, b) { return a + b.value; }, 0);
   var scaled = weighted === null ? null : weighted * cfg.scale;
@@ -210,8 +253,7 @@ function gqCompute(parsed, student, cfg) {
   var capped = beforeCap !== null && beforeCap > cfg.cap;
   var final = beforeCap === null ? null : gqRound(Math.min(cfg.cap, beforeCap), cfg.decimals);
 
-  var missing = regular.concat(other).filter(function (it) { return it.status === 'zero'; })
-    .map(function (it) { return it.name; });
+  var missing = items.filter(function (it) { return it.status === 'zero'; }).map(function (it) { return it.name; });
 
   return {
     student: {
@@ -219,15 +261,12 @@ function gqCompute(parsed, student, cfg) {
       cls: student.cls, group: student.group
     },
     sheet: parsed.sheet,
-    regular: regular, other: other, bonuses: bonuses, invalid: invalid,
-    regVals: regVals, othVals: othVals,
-    regAvg: regAvg, othAvg: othAvg, weighted: weighted, mode: mode,
+    items: items, bonuses: bonuses, invalid: invalid,
+    terms: counted.map(function (it) { return { value: it.value, weight: it.weight }; }),
+    wsum: wsum, weighted: weighted,
     scaled: scaled, bonusTotal: bonusTotal, beforeCap: beforeCap, capped: capped,
     final: final, missing: missing,
-    cfg: {
-      gradeName: cfg.gradeName, wRegular: cfg.wRegular, wOther: cfg.wOther, scale: cfg.scale,
-      cap: cfg.cap, decimals: cfg.decimals, otherItems: cfg.otherItems
-    }
+    cfg: { gradeName: cfg.gradeName, scale: cfg.scale, cap: cfg.cap, decimals: cfg.decimals }
   };
 }
 

@@ -55,7 +55,7 @@
           ROWS.push({
             order: order++, grade: b.grade, gradeName: b.gradeName, sheet: s.sheet,
             cls: r.student.cls, seat: Number(r.student.seat) || 0, id: r.student.id, name: r.student.name,
-            regAvg: r.regAvg, othAvg: r.othAvg, scaled: r.scaled, bonus: r.bonusTotal, final: r.final,
+            weighted: r.weighted, scaled: r.scaled, bonus: r.bonusTotal, final: r.final,
             missCount: r.missing.length, missing: r.missing.join('、'), r: r
           });
         });
@@ -70,10 +70,14 @@
 
     var cfgHtml = data.books.map(function (b) {
       var c = b.cfg;
-      return '<div><b>' + gqEsc(b.gradeName) + '</b>：平時 ' + gqPct(c.wRegular) + '、其他 ' + gqPct(c.wOther) +
-        '（其他成績項目：' + (c.otherItems.length ? gqEsc(c.otherItems.join('、')) : '尚未設定') + '）、縮放 ' + gqPct(c.scale) +
+      var ws = b.sheets.map(function (s) {
+        return '<div>　' + gqEsc(s.sheet) + '：' + s.columns.filter(function (col) { return col.type === 'score'; }).map(function (col) {
+          return gqEsc(col.name) + ' ' + gqPct(col.weight) + (col.weightSet ? '' : '<sup>*</sup>');
+        }).join('、') + '</div>';
+      }).join('');
+      return '<div><b>' + gqEsc(b.gradeName) + '</b>：縮放 ' + gqPct(c.scale) +
         '、上限 ' + c.cap + (c.scoreOverride.length ? '、當成績算：' + gqEsc(c.scoreOverride.join('、')) : '') +
-        '｜學生查詢：' + (b.open ? '✅ 開放' : '⏸ 暫停') + '</div>';
+        '｜學生查詢：' + (b.open ? '✅ 開放' : '⏸ 暫停') + '</div>' + ws;
     }).join('');
 
     var h = '<div class="card"><div class="bar">' +
@@ -84,10 +88,11 @@
       '<span style="flex:1"></span>' +
       '<button class="ghost" onclick="copyTable()">📋 複製表格（可貼到試算表）</button>' +
       '<button class="ghost" onclick="load()">🔄 重新整理</button>' +
+      '<button class="ghost" onclick="syncTable()" title="在「配分設定」下方建立或更新各項目比例表">🔧 更新比例表</button>' +
       '<a href="<?= appUrl ?>" target="_top"><button class="ghost" type="button">學生畫面預覽</button></a>' +
       '</div><div class="stats" id="stats"></div></div>';
 
-    h += '<div class="card cfg">' + cfgHtml + '<div>資料時間：' + gqEsc(data.updated) + '（修改試算表或配分設定後，按「重新整理」即可）</div></div>';
+    h += '<div class="card cfg">' + cfgHtml + '<div style="margin-top:6px"><sup>*</sup> 沒有設定比例，平分剩下的比例。</div><div>資料時間：' + gqEsc(data.updated) + '（修改試算表或配分設定後，按「重新整理」即可）</div></div>';
 
     if (data.warnings.length) {
       h += '<div class="card"><h2>⚠️ 需要注意（' + data.warnings.length + '）</h2><div class="warns">' +
@@ -96,7 +101,7 @@
 
     h += '<div class="card tbl-wrap"><table class="ov"><thead><tr>' +
       th('sheet', '分頁') + th('cls', '班級') + th('seat', '座號', 1) + th('id', '學號') + th('name', '姓名') +
-      th('regAvg', '平時平均', 1) + th('othAvg', '其他平均', 1) + th('scaled', '縮放後', 1) + th('bonus', '加分', 1) +
+      th('weighted', '加權平均', 1) + th('scaled', '縮放後', 1) + th('bonus', '加分', 1) +
       th('final', '最終成績', 1) + th('missCount', '缺交', 1) + '<th>缺交項目</th>' +
       '</tr></thead><tbody id="tb"></tbody></table></div>';
 
@@ -112,7 +117,7 @@
     if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = 1; }
     // 重畫表頭
     var ths = document.querySelectorAll('table.ov th');
-    var keys = ['sheet', 'cls', 'seat', 'id', 'name', 'regAvg', 'othAvg', 'scaled', 'bonus', 'final', 'missCount'];
+    var keys = ['sheet', 'cls', 'seat', 'id', 'name', 'weighted', 'scaled', 'bonus', 'final', 'missCount'];
     keys.forEach(function (key, i) {
       ths[i].textContent = ths[i].textContent.replace(/ [▲▼]$/, '') + (sortKey === key ? (sortDir > 0 ? ' ▲' : ' ▼') : '');
     });
@@ -157,11 +162,22 @@
       var i = ROWS.indexOf(x);
       return '<tr><td>' + gqEsc(x.sheet) + '</td><td>' + gqEsc(x.cls) + '</td><td class="r">' + (x.seat || '') + '</td><td>' + gqEsc(x.id) +
         '</td><td><a class="stu" onclick="openDetail(' + i + ')">' + gqEsc(x.name) + '</a></td>' +
-        '<td class="r">' + gqFmt(x.regAvg, 1) + '</td><td class="r">' + gqFmt(x.othAvg, 1) + '</td><td class="r">' + gqFmt(x.scaled, 1) +
+        '<td class="r">' + gqFmt(x.weighted, 1) + '</td><td class="r">' + gqFmt(x.scaled, 1) +
         '</td><td class="r">' + (x.bonus ? '+' + gqFmt(x.bonus) : '') + '</td>' +
         '<td class="r final' + (x.final !== null && x.final < 60 ? ' fail' : '') + '">' + gqFmt(x.final, x.r.cfg.decimals) + '</td>' +
         '<td class="r">' + (x.missCount || '') + '</td><td class="miss">' + gqEsc(x.missing) + '</td></tr>';
     }).join('');
+  }
+
+  function syncTable() {
+    if (!confirm('要在兩份試算表的「配分設定」下方建立／更新「各項目比例」表嗎？\n已經填好的比例會保留。')) return;
+    document.getElementById('out').innerHTML = '<div class="spinner">更新比例表中…</div>';
+    google.script.run.withSuccessHandler(function (msgs) {
+      alert(msgs.join('\n') + '\n\n請到試算表的「配分設定」填寫黃色格子，填好後按「重新整理」。');
+      load();
+    }).withFailureHandler(function (e) {
+      alert('更新失敗：' + (e.message || e)); load();
+    }).teacherSyncWeightTable();
   }
 
   function stat(label, v) { return '<div class="stat"><div class="muted">' + label + '</div><div class="v">' + v + '</div></div>'; }
@@ -173,9 +189,9 @@
   function closeDetail() { document.getElementById('detail').style.display = 'none'; }
 
   function copyTable() {
-    var head = ['分頁', '班級', '座號', '學號', '姓名', '平時平均', '其他平均', '縮放後', '加分', '最終成績', '缺交數', '缺交項目'];
+    var head = ['分頁', '班級', '座號', '學號', '姓名', '加權平均', '縮放後', '加分', '最終成績', '缺交數', '缺交項目'];
     var lines = [head.join('\t')].concat(filtered().map(function (x) {
-      return [x.sheet, x.cls, x.seat || '', x.id, x.name, gqFmt(x.regAvg, 2), x.othAvg === null ? '' : gqFmt(x.othAvg, 2),
+      return [x.sheet, x.cls, x.seat || '', x.id, x.name, x.weighted === null ? '' : gqFmt(x.weighted, 2),
         gqFmt(x.scaled, 2), x.bonus, x.final === null ? '' : gqFmt(x.final, x.r.cfg.decimals), x.missCount, x.missing].join('\t');
     }));
     var text = lines.join('\n');

@@ -63,15 +63,9 @@
       else if (it.status === 'blank') tag = '<span class="tag blank">尚未登記（不列入平均）</span>';
       else if (it.status === 'na') tag = '<span class="tag na">未參加（不列入平均）</span>';
       else tag = '<span class="tag ok">✓</span>';
-      return '<tr class="' + cls + '"><td>' + gqEsc(it.name) + '</td><td>' + tag + '</td><td class="num">' +
+      return '<tr class="' + cls + '"><td>' + gqEsc(it.name) + '<div class="muted">占 ' + gqPct(it.weight) + '</div></td><td>' + tag + '</td><td class="num">' +
         (it.value === null ? '—' : gqFmt(it.value)) + '</td></tr>';
     }).join('');
-  }
-
-  function gqAvgText(vals) {
-    if (!vals.length) return '';
-    if (vals.length === 1) return gqFmt(vals[0]);
-    return '(' + vals.map(function (v) { return gqFmt(v); }).join(' + ') + ') ÷ ' + vals.length;
   }
 
   /** 把 gqCompute 的結果畫成學生畫面 */
@@ -96,14 +90,9 @@
         r.missing.map(gqEsc).join('、') + '</div>';
     }
 
-    h += '<div class="card"><h2>平時成績（占 ' + gqPct(c.wRegular) + '）</h2>';
-    h += r.regular.length ? '<table class="items">' + gqItemRows(r.regular) + '</table>' : '<div class="muted">目前沒有成績項目。</div>';
-    h += '</div>';
-
-    h += '<div class="card"><h2>其他成績（占 ' + gqPct(c.wOther) + '）</h2>';
-    h += r.other.length ? '<table class="items">' + gqItemRows(r.other) + '</table>'
-      : '<div class="muted">尚未登記，目前先只用平時成績計算。</div>';
-    h += '</div>';
+    h += '<div class="card"><h2>成績項目</h2>';
+    h += r.items.length ? '<table class="items">' + gqItemRows(r.items) + '</table>' : '<div class="muted">目前沒有成績項目。</div>';
+    h += '<div class="muted" style="margin-top:8px">比例＝這一項占總成績多少（空白不列入時，其他項目會依比例換算）</div></div>';
 
     h += '<div class="card"><h2>加分（另外加上）</h2>';
     if (r.bonuses.length) {
@@ -117,19 +106,13 @@
 
     // 計算方式
     var steps = [];
-    if (r.mode === 'none') {
+    if (r.weighted === null) {
       steps.push('目前還沒有任何成績，所以無法計算。');
     } else {
-      if (r.regAvg !== null) steps.push('平時成績平均 = ' + gqAvgText(r.regVals) + ' = <b>' + gqFmt(r.regAvg) + '</b>');
-      if (r.othAvg !== null) steps.push('其他成績平均 = ' + gqAvgText(r.othVals) + ' = <b>' + gqFmt(r.othAvg) + '</b>');
-      if (r.mode === 'both') {
-        steps.push('加權平均 = ' + gqFmt(r.regAvg) + ' × ' + gqPct(c.wRegular) + ' + ' + gqFmt(r.othAvg) + ' × ' + gqPct(c.wOther) +
-          ' = <b>' + gqFmt(r.weighted) + '</b>');
-      } else if (r.mode === 'regular') {
-        steps.push('其他成績（' + gqPct(c.wOther) + '）還沒有登記，目前以平時成績平均 <b>' + gqFmt(r.weighted) + '</b> 計算');
-      } else {
-        steps.push('平時成績還沒有登記，目前以其他成績平均 <b>' + gqFmt(r.weighted) + '</b> 計算');
-      }
+      var parts = r.terms.map(function (t) { return gqFmt(t.value) + ' × ' + gqPct(t.weight); }).join(' + ');
+      var full = Math.abs(r.wsum - 1) < 0.0001;
+      steps.push('加權平均 = ' + (full ? parts : '(' + parts + ') ÷ ' + gqPct(r.wsum)) + ' = <b>' + gqFmt(r.weighted) + '</b>' +
+        (full ? '' : '<br><span class="muted">（有項目尚未登記，只用已登記項目的比例 ' + gqPct(r.wsum) + ' 換算）</span>'));
       steps.push(gqFmt(r.weighted) + ' × ' + c.gradeName + '縮放比例 ' + gqPct(c.scale) + ' = <b>' + gqFmt(r.scaled) + '</b>');
       steps.push(gqFmt(r.scaled) + ' + 加分 ' + gqFmt(r.bonusTotal) + ' = <b>' + gqFmt(r.beforeCap) + '</b>');
       steps.push(r.capped ? '超過上限 ' + c.cap + ' 分 → 最終成績 <b>' + gqFmt(r.final, c.decimals) + '</b>'
@@ -138,8 +121,8 @@
     h += '<div class="card calc"><h2>計算方式</h2>' + steps.map(function (t, i) {
       return '<div class="step"><span class="n">' + (i + 1) + '</span><span>' + t + '</span></div>';
     }).join('') +
-      '<div class="formula" style="margin-top:10px">最終成績 = min(' + c.cap + ', (平時平均 × ' + gqPct(c.wRegular) + ' + 其他平均 × ' +
-      gqPct(c.wOther) + ') × ' + gqPct(c.scale) + ' + 加分)<br>※ 0 分會列入平均；空白（尚未登記）不列入平均；單項超過 100 分照算。</div></div>';
+      '<div class="formula" style="margin-top:10px">最終成績 = min(' + c.cap + ', Σ(項目分數 × 項目比例) × ' + gqPct(c.scale) +
+      ' + 加分)<br>※ 0 分會列入計算；空白（尚未登記）不列入計算；單項超過 100 分照算。</div></div>';
 
     if (opts.updated) h += '<div class="muted" style="text-align:center">查詢時間：' + gqEsc(opts.updated) + '</div>';
     return h;
