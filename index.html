@@ -37,7 +37,7 @@ a{color:inherit;text-decoration:none}
 #shade{position:fixed;inset:0;pointer-events:none;background:radial-gradient(90% 90% at 50% 45%,transparent 45%,rgba(12,5,1,.55)),linear-gradient(rgba(20,8,2,.12),rgba(20,8,2,.12))}
 
 /* ---------- 共用玻璃 ---------- */
-.glass,.tab,.grade,.pill,.tile,#pop,.brand{position:relative;background:var(--glass);border:1px solid var(--line);box-shadow:var(--rim),0 8px 22px rgba(10,3,0,.32);text-shadow:0 1px 3px rgba(20,6,0,.65);overflow:hidden}
+.glass,.tab,.grade,#find,.pill,.tile,#pop,.brand{position:relative;background:var(--glass);border:1px solid var(--line);box-shadow:var(--rim),0 8px 22px rgba(10,3,0,.32);text-shadow:0 1px 3px rgba(20,6,0,.65);overflow:hidden}
 .tab::before,.grade::before,.pill::before,.tile::before,#pop::before{content:"";position:absolute;top:-20%;bottom:-20%;left:0;width:45%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.38),transparent);transform:translateX(-160%) skewX(-18deg);pointer-events:none}
 .tab:hover::before,.grade:hover::before,.pill:hover::before,.tile:hover::before,#pop:hover::before{transform:translateX(330%) skewX(-18deg);transition:transform .8s ease-out}
 
@@ -95,7 +95,15 @@ h2.mid{font-size:max(22px,calc(var(--u)*2.2));margin-bottom:.6em}
 
 /* ---------- 玻璃單元牆 ---------- */
 #wall{position:absolute;left:57.5%;top:17%;width:30%;height:66.5%;transform:rotateY(-24deg);transform-origin:left center;transform-style:preserve-3d}
-#grades{position:absolute;left:0;bottom:100%;margin-bottom:calc(var(--u)*1);display:flex;gap:7px}
+#bar{position:absolute;left:0;right:0;bottom:100%;margin-bottom:calc(var(--u)*1);display:flex;flex-wrap:wrap;gap:7px}
+#grades{display:flex;flex-wrap:wrap;gap:7px}
+#find{flex:1 1 112px;min-width:0;display:flex;align-items:center;gap:6px;height:max(34px,calc(var(--u)*2.5));padding:0 12px;border-radius:99px;cursor:text;pointer-events:auto}
+#find svg{flex:none;width:15px;height:15px}
+#find input{flex:1;width:0;min-width:0;height:100%;border:0;outline:0;background:none;color:#fff;font:inherit;font-size:max(13px,calc(var(--u)*1));text-shadow:inherit;appearance:none}
+#find input::placeholder{color:rgba(255,244,230,.85)}
+#find input::-webkit-search-cancel-button{filter:brightness(0) invert(1);cursor:pointer}
+#find:focus-within{outline:2px solid #ffd9a0;outline-offset:2px;background-color:rgba(255,226,190,.3)}
+#found{position:absolute;left:0;right:0;top:100%;margin-top:8px;text-align:center;font-size:max(13px,calc(var(--u)*1));text-shadow:0 1px 4px rgba(20,6,0,.9)}
 .grade{white-space:nowrap;height:max(34px,calc(var(--u)*2.5));padding:0 calc(var(--u)*1.3);border-radius:99px;font-weight:500;font-size:max(13px,calc(var(--u)*1));transition:background-color .25s}
 .grade[aria-pressed=true]{background-color:rgba(255,226,190,.36);border-color:rgba(255,250,240,.75);font-weight:700}
 #tiles{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(4,1fr);gap:calc(var(--u)*1) calc(var(--u)*1.1);transform-style:preserve-3d}
@@ -122,6 +130,7 @@ button.tile:hover,button.tile:focus-visible{transform:translateZ(calc(var(--u)*2
 /* 視窗較矮時縮小名牌，避免壓到分頁 */
 @media (max-height:680px) and (min-aspect-ratio:1/1){
   .brand{top:1.6vh;padding:4px 16px 4px 5px;gap:9px}.brand img{width:30px;height:30px}.brand b{font-size:14px}.brand span{display:none}
+  #bar{right:-24%;gap:6px}#find{flex-basis:90px;padding:0 10px}
   .draw{min-height:0;margin:4px 0 8px}.pills{gap:6px}.pill{min-height:32px;padding:4px 13px}
 }
 
@@ -146,6 +155,7 @@ button.tile:hover,button.tile:focus-visible{transform:translateZ(calc(var(--u)*2
   #tiles,.slot{transform-style:flat}
   #tiles{gap:10px}.slot,.tile{border-radius:18px}
   .grade{padding:0 15px}
+  #find input{font-size:16px}
   .plate{font-size:14px}
   button.tile:hover{transform:none}
 }
@@ -208,8 +218,10 @@ button.tile:hover,button.tile:focus-visible{transform:translateZ(calc(var(--u)*2
     </section>
 
     <section id="wall" aria-label="單元牆">
-      <div id="grades"></div>
+      <div id="bar"><div id="grades"></div>
+        <label id="find"><svg viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4.5 4.5"/></svg><input id="q" type="search" placeholder="搜尋單元" aria-label="搜尋單元" autocomplete="off" enterkeyhint="search"></label></div>
       <div id="tiles"></div>
+      <p id="found" role="status"></p>
     </section>
   </div>
   <button id="pop"></button>
@@ -311,22 +323,28 @@ function drawHome(){
   if(s)$('#p0 .next').onclick=()=>{setGrade(s.g);pull(s,tileOf(s));};
 }
 function drawGrades(){
-  $('#grades').innerHTML=grades.map(g=>`<button class="grade" data-g="${g}" aria-pressed="${g===grade}">${GNAME[g]}</button>`).join('');
+  $('#grades').innerHTML=grades.map(g=>`<button class="grade" data-g="${g}" aria-pressed="${!query&&g===grade}">${GNAME[g]}</button>`).join('');
   document.querySelectorAll('.grade').forEach(b=>b.onclick=()=>setGrade(b.dataset.g));
 }
+/* 搜尋：跨年級比對單元名稱、年級與教材名稱；空格分開的字都要符合 */
+let query='';
+const norm=s=>String(s).toLowerCase().replace(/樑/g,'梁');
+const matches=()=>{const w=norm(query).split(/\s+/).filter(Boolean);return items.filter(i=>{const t=norm([i.name,i.g,GNAME[i.g],i.tag,...i.links.map(l=>l.t)].join(' '));return w.every(x=>t.includes(x));});};
+function search(v){v=v.trim();if(v===query)return;query=v;drawGrades();drawTiles();}
 function drawTiles(){
-  const list=items.filter(i=>i.g===grade), n=Math.max(8,Math.ceil(list.length/2)*2);
+  const all=query?matches():items.filter(i=>i.g===grade), list=query?all.slice(0,8):all, n=Math.max(8,Math.ceil(list.length/2)*2);
   $('#tiles').style.gridTemplateRows=`repeat(${n/2},1fr)`;
   $('#tiles').innerHTML=Array.from({length:n},(_,k)=>{const i=list[k];
     if(!i)return '<div class="slot"><div class="tile blank"></div></div>';
-    const f=/進行中/.test(i.tag)?'<span class="flag">進行中</span>':/即將/.test(i.tag)?'<span class="flag soon">即將開始</span>':/新/.test(i.tag)?'<span class="flag soon">新</span>':'';
+    const f=query?`<span class="flag">${GNAME[i.g]}</span>`:/進行中/.test(i.tag)?'<span class="flag">進行中</span>':/即將/.test(i.tag)?'<span class="flag soon">即將開始</span>':/新/.test(i.tag)?'<span class="flag soon">新</span>':'';
     return `<div class="slot"><button class="tile" data-id="${esc(i.id)}">${pic(i.icon)}${f}<span class="plate">${esc(i.name)}</span></button></div>`;}).join('');
   document.querySelectorAll('button.tile').forEach(b=>b.onclick=()=>pull(items.find(i=>i.id===b.dataset.id),b));
+  $('#found').textContent=!query?'':!all.length?`找不到「${query}」，換個關鍵字試試`:all.length>8?`找到 ${all.length} 個，先顯示 8 個，多打幾個字會更準`:`找到 ${all.length} 個`;
   markOut();
 }
 const tileOf=i=>[...document.querySelectorAll('button.tile')].find(b=>b.dataset.id===i.id);
 const markOut=()=>document.querySelectorAll('button.tile').forEach(b=>b.classList.toggle('out',!!cur&&b.dataset.id===cur.id));
-function setGrade(g){if(g===grade)return;if(cur&&cur.g!==g)showTab(tab,false);grade=g;document.querySelectorAll('.grade').forEach(b=>b.setAttribute('aria-pressed',b.dataset.g===g));drawTiles();}
+function setGrade(g){if(g===grade&&!query)return;if(cur&&cur.g!==g)showTab(tab,false);grade=g;query=$('#q').value='';document.querySelectorAll('.grade').forEach(b=>b.setAttribute('aria-pressed',b.dataset.g===g));drawTiles();}
 function fillPop(){
   $('#pop').innerHTML=`${pic(cur.icon)}<svg class="arr" viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="1.6"><path d="M5 15 15 5M7 5h8v8"/></svg><span class="nm">${esc(cur.name)}</span><span class="ct">${GNAME[cur.g]}・${cur.links.length} 份教材</span>`;
 }
@@ -355,7 +373,7 @@ function showItem(){
 const calm=matchMedia('(prefers-reduced-motion:reduce)'), flat=matchMedia('(max-aspect-ratio:1/1),(max-width:760px)');
 function pull(item,from){
   const pop=$('#pop'), a=from&&from.getBoundingClientRect();
-  cur=item; pop.style.pointerEvents=''; pop.classList.add('on'); $('#scene').classList.add('open'); fillPop(); markOut(); showItem();
+  cur=item; if(query)grade=item.g; pop.style.pointerEvents=''; pop.classList.add('on'); $('#scene').classList.add('open'); fillPop(); markOut(); showItem();
   if(flat.matches)$('#scene').scrollIntoView({behavior:calm.matches?'auto':'smooth'});
   else if(a&&!calm.matches){
     pop.getAnimations().forEach(x=>x.cancel());
@@ -364,6 +382,14 @@ function pull(item,from){
   }
 }
 $('#pop').onclick=showItem;
+/* 注音選字中先不搜尋，選完字再找；Enter 開第一個結果，Esc 清空 */
+$('#q').addEventListener('input',e=>{if(!e.isComposing)search(e.target.value);});
+$('#q').addEventListener('compositionend',e=>search(e.target.value));
+$('#q').addEventListener('keydown',e=>{
+  e.stopPropagation(); if(e.isComposing)return;
+  if(e.key==='Escape'){e.target.value='';search('');}
+  if(e.key==='Enter'&&query){const b=document.querySelector('button.tile:not(.out)');if(b){e.target.blur();b.click();}}
+});
 addEventListener('keydown',e=>{
   if(e.key==='Escape')showTab(tab);
   if(e.key==='ArrowRight'||e.key==='ArrowLeft'){showTab((tab+(e.key==='ArrowRight'?1:TABS.length-1))%TABS.length);if(document.activeElement.classList.contains('tab'))$('#t'+tab).focus();}
